@@ -8,6 +8,8 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="./config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
 <style>
@@ -130,7 +132,7 @@ label{display:block;font-size:10px;font-weight:600;margin:13px 0 7px;color:#646a
 .forecast{font-size:27px;font-weight:700;color:var(--purple);margin:15px 0}
 .mobile-overlay{display:none}
 @media(max-width:1100px){.stats{grid-template-columns:repeat(2,1fr)}.content-grid{grid-template-columns:1fr}}
-@media(max-width:720px){
+@media(max-width:720px){ .actions #syncStatus{display:none} 
  .sidebar{transform:translateX(-100%)}
  .sidebar.open{transform:translateX(0)}
  .mobile-overlay.show{display:block;position:fixed;inset:0;background:#0005;z-index:15}
@@ -190,7 +192,7 @@ body{background:linear-gradient(125deg,#f1eaff 0%,#e8edff 48%,#dff7ff 100%);colo
 input,select,textarea{border-color:#e7e8f2;border-radius:10px}
 .mobile-menu{color:#6650df}
 @media(max-width:900px){.sidebar{width:270px}.main{margin-left:298px;padding:18px}}
-@media(max-width:720px){
+@media(max-width:720px){ .actions #syncStatus{display:none} 
  .sidebar{top:0;bottom:0;left:0;border-radius:0 20px 20px 0;width:min(290px,86vw);z-index:30}
  .main{margin:0;padding:14px 12px}
  .topbar{border-radius:17px;padding:14px}
@@ -207,19 +209,19 @@ input,select,textarea{border-color:#e7e8f2;border-radius:10px}
   <div class="auth-copy"><h1 id="authHeading">Welcome back</h1><p id="authSubheading">Sign in to manage your business finances.</p></div>
   <form id="loginForm" class="auth-form">
    <label for="loginEmail">Email address</label><input id="loginEmail" type="email" placeholder="you@business.com" autocomplete="username" required>
-   <label for="loginPassword">Password</label><input id="loginPassword" type="password" placeholder="Enter your password" autocomplete="current-password" required minlength="4">
+   <label for="loginPassword">Password</label><input id="loginPassword" type="password" placeholder="Enter your password" autocomplete="current-password" required minlength="8">
    <button class="btn primary auth-submit" type="submit">Sign In</button>
    <p class="auth-switch">New to SpendLens? <button type="button" id="showRegister">Create an account</button></p>
   </form>
   <form id="registerForm" class="auth-form" hidden>
    <label for="registerName">Business / owner name</label><input id="registerName" type="text" placeholder="Your business name" required>
    <label for="registerEmail">Email address</label><input id="registerEmail" type="email" placeholder="you@business.com" required>
-   <label for="registerPassword">Create password</label><input id="registerPassword" type="password" placeholder="At least 4 characters" minlength="4" required>
-   <label for="registerConfirm">Confirm password</label><input id="registerConfirm" type="password" placeholder="Re-enter password" minlength="4" required>
+   <label for="registerPassword">Create password</label><input id="registerPassword" type="password" placeholder="At least 8 characters" minlength="8" required>
+   <label for="registerConfirm">Confirm password</label><input id="registerConfirm" type="password" placeholder="Re-enter password" minlength="8" required>
    <button class="btn primary auth-submit" type="submit">Create Account</button>
    <p class="auth-switch">Already registered? <button type="button" id="showLogin">Back to sign in</button></p>
   </form>
-  <p class="auth-note">Frontend preview only. Login and registration are demo screens; connect a secure backend before using real accounts or business data.</p>
+  <p class="auth-note" id="authMessage" role="status" aria-live="polite">Create an account to keep your business data securely in your own workspace.</p>
  </div>
 </div>
 
@@ -259,6 +261,7 @@ input,select,textarea{border-color:#e7e8f2;border-radius:10px}
   <div><h2 id="heading">Dashboard</h2><p id="subtitle">Your business financial overview.</p></div>
  </div>
  <div class="actions">
+  <span id="syncStatus" class="hint" role="status" aria-live="polite">Connecting…</span>
   <button class="btn secondary" onclick="navigate('assistant')">✧ Ask AI</button>
   <button class="btn primary" onclick="openTransaction()">+ Add Entry</button>
  </div>
@@ -444,41 +447,103 @@ input,select,textarea{border-color:#e7e8f2;border-radius:10px}
 </div></div>
 
 <script>
-// ---------------- DATA & STORAGE ----------------
+// ---------------- DATA & CLOUD STORAGE ----------------
 const today=()=>new Date().toISOString().slice(0,10);
 const money=n=>"Rs. "+Math.round(n).toLocaleString("en-PK");
-const load=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}};
-let transactions=load("sl_transactions",[
- {id:1,name:"Daily Shop Sales",amount:25000,type:"income",category:"Sales",payment:"Cash",date:today()},
- {id:2,name:"Inventory Purchase",amount:8500,type:"expense",category:"Inventory",payment:"Bank",date:today()},
- {id:3,name:"Transport",amount:1500,type:"expense",category:"Transport",payment:"Cash",date:today()},
- {id:4,name:"Customer Payment",amount:10000,type:"income",category:"Sales",payment:"JazzCash",date:today()}
-]);
-let debts=load("sl_debts",[]).map(d=>({
- ...d,
- originalAmount:Number(d.originalAmount??d.amount??0),
- paidAmount:Number(d.paidAmount??0),
- payments:Array.isArray(d.payments)?d.payments:[]
-}));
-let collections=load("sl_collections",[]);
-let budgets=load("sl_budgets",[
- {category:"Inventory",limit:25000},
- {category:"Transport",limit:10000},
- {category:"Bills",limit:8000},
- {category:"Rent",limit:12000}
-]);
-let settings=load("sl_settings",{name:"My Business",budget:50000,openingCash:0,openingBank:0});
-settings.openingCash=Number(settings.openingCash)||0;
-settings.openingBank=Number(settings.openingBank)||0;
+let transactions=[];
+let debts=[];
+let collections=[];
+let budgets=[];
+let settings={name:"My Business",budget:50000,openingCash:0,openingBank:0};
 let charts={};
+let supabaseClient=null;
+let activeUser=null;
+let saveTimer=null;
+let saveQueue=Promise.resolve();
+let syncError=false;
 
-function save(){
- localStorage.setItem("sl_transactions",JSON.stringify(transactions));
- localStorage.setItem("sl_debts",JSON.stringify(debts));
- localStorage.setItem("sl_collections",JSON.stringify(collections));
- localStorage.setItem("sl_budgets",JSON.stringify(budgets));
- localStorage.setItem("sl_settings",JSON.stringify(settings));
+function setSyncStatus(message,isError=false){
+ const el=document.getElementById("syncStatus");
+ if(el){el.textContent=message;el.style.color=isError?"#dc5555":"";el.title=isError?message:"";}
+ syncError=isError;
 }
+function defaultWorkspace(user){
+ return {
+  transactions:[],
+  debts:[],
+  collections:[],
+  budgets:[],
+  settings:{name:user?.user_metadata?.business_name||user?.email?.split("@")[0]||"My Business",budget:50000,openingCash:0,openingBank:0}
+ };
+}
+function workspaceSnapshot(){
+ return {
+  transactions,debts,collections,budgets,settings,
+  schemaVersion:1
+ };
+}
+function applyWorkspaceData(data,user){
+ const d=data&&typeof data==="object"?data:{};
+ transactions=Array.isArray(d.transactions)?d.transactions:[];
+ debts=Array.isArray(d.debts)?d.debts.map(x=>({...x,originalAmount:Number(x.originalAmount??x.amount??0),paidAmount:Number(x.paidAmount||0),payments:Array.isArray(x.payments)?x.payments:[]})):[];
+ collections=Array.isArray(d.collections)?d.collections:[];
+ budgets=Array.isArray(d.budgets)?d.budgets:[];
+ settings={...defaultWorkspace(user).settings,...(d.settings&&typeof d.settings==="object"?d.settings:{})};
+ settings.openingCash=Number(settings.openingCash)||0;
+ settings.openingBank=Number(settings.openingBank)||0;
+ settings.budget=Number(settings.budget)||0;
+}
+async function writeWorkspace(snapshot){
+ if(!activeUser||!supabaseClient)return;
+ const {error}=await supabaseClient.from("spendlens_workspaces").upsert({
+  user_id:activeUser.id,
+  data:snapshot,
+  updated_at:new Date().toISOString()
+ },{onConflict:"user_id"});
+ if(error)throw error;
+}
+function save(){
+ if(!activeUser||!supabaseClient)return;
+ setSyncStatus("Saving changes…");
+ if(saveTimer)clearTimeout(saveTimer);
+ const userId=activeUser.id;
+ const snapshot=JSON.parse(JSON.stringify(workspaceSnapshot()));
+ saveTimer=setTimeout(()=>{
+  saveQueue=saveQueue.then(async()=>{
+   if(!activeUser||activeUser.id!==userId)return;
+   await writeWorkspace(snapshot);
+   setSyncStatus("All changes saved");
+  }).catch(error=>{
+   console.error("SpendLens cloud save failed:",error);
+   setSyncStatus("Cloud save failed — check your connection",true);
+  });
+ },450);
+}
+async function flushSave(){
+ if(saveTimer){clearTimeout(saveTimer);saveTimer=null;}
+ if(activeUser&&supabaseClient){
+  const snapshot=JSON.parse(JSON.stringify(workspaceSnapshot()));
+  const userId=activeUser.id;
+  saveQueue=saveQueue.then(async()=>{
+   if(!activeUser||activeUser.id!==userId)return;
+   await writeWorkspace(snapshot);
+   setSyncStatus("All changes saved");
+  });
+  await saveQueue;
+ }
+}
+async function loadWorkspace(user){
+ setSyncStatus("Loading your business data…");
+ const {data,error}=await supabaseClient.from("spendlens_workspaces").select("data").eq("user_id",user.id).maybeSingle();
+ if(error)throw error;
+ if(data&&data.data){
+  applyWorkspaceData(data.data,user);
+ }else{
+  applyWorkspaceData(defaultWorkspace(user),user);
+  await writeWorkspace(workspaceSnapshot());
+ }
+}
+
 function totals(){
  let income=transactions.filter(t=>t.type==="income").reduce((s,t)=>s+Number(t.amount||0),0);
  let expense=transactions.filter(t=>t.type==="expense").reduce((s,t)=>s+Number(t.amount||0),0);
@@ -919,7 +984,6 @@ function refresh(){
  const active=document.querySelector(".page.active")?.id;
  if(active)renderPage(active);
 }
-renderDashboard();
 </script>
 
 <style>
@@ -940,7 +1004,7 @@ renderDashboard();
 </style>
 
 <script>
-/* Demo-only front-end authentication. No password is stored or sent to a server. */
+/* Real authentication and account-isolated cloud workspace. */
 (function(){
  const authScreen=document.getElementById('authScreen');
  const app=document.querySelector('.app');
@@ -948,56 +1012,163 @@ renderDashboard();
  const registerForm=document.getElementById('registerForm');
  const heading=document.getElementById('authHeading');
  const subheading=document.getElementById('authSubheading');
+ const message=document.getElementById('authMessage');
+ const SUPABASE_URL=window.SPENDLENS_CONFIG?.SUPABASE_URL||'';
+ const SUPABASE_ANON_KEY=window.SPENDLENS_CONFIG?.SUPABASE_ANON_KEY||'';
+
+ function showMessage(text,isError=false){
+  message.textContent=text;
+  message.style.color=isError?'#c94f58':'';
+ }
  function showLogin(){
   loginForm.hidden=false;registerForm.hidden=true;
-  heading.textContent='Welcome back';subheading.textContent='Sign in to manage your business finances.';
+  heading.textContent='Welcome back';
+  subheading.textContent='Sign in to manage your business finances.';
+  showMessage('Sign in with your SpendLens account.');
  }
  function showRegister(){
   loginForm.hidden=true;registerForm.hidden=false;
-  heading.textContent='Create your account';subheading.textContent='Set up your SpendLens business workspace.';
+  heading.textContent='Create your account';
+  subheading.textContent='Set up your private SpendLens business workspace.';
+  showMessage('Use a valid email address and a password of at least 8 characters.');
  }
- function enterApp(name){
-  sessionStorage.setItem('spendlens_demo_session','active');
-  if(name){settings.name=name;save();}
-  authScreen.style.display='none';app.style.display='';app.classList.add('authenticated');
-  const profile= document.querySelector('.profile strong');
-  if(profile)profile.textContent=settings.name||'My Business';
+ function setBusy(form,busy,label){
+  const button=form.querySelector('button[type="submit"]');
+  if(!button)return;
+  if(busy){button.dataset.originalText=button.textContent;button.disabled=true;button.textContent=label;}
+  else{button.disabled=false;button.textContent=button.dataset.originalText||label;}
+ }
+ function showApp(user){
+  authScreen.style.display='none';
+  app.style.display='';
+  app.classList.add('authenticated');
+  const profile=document.querySelector('.profile strong');
+  const profileSmall=document.querySelector('.profile small');
+  const name=settings.name||user.user_metadata?.business_name||'My Business';
+  if(profile)profile.textContent=name;
+  if(profileSmall)profileSmall.textContent=user.email||'Business Account';
+  const avatar=document.querySelector('.profile .avatar');
+  if(avatar)avatar.textContent=(name.trim()[0]||'B').toUpperCase();
+  setSyncStatus('Cloud data connected');
   renderDashboard();
  }
+ async function startWorkspace(user){
+  activeUser=user;
+  await loadWorkspace(user);
+  showApp(user);
+ }
+ async function signOut(){
+  try{
+   setSyncStatus('Signing out…');
+   await flushSave();
+   const {error}=await supabaseClient.auth.signOut();
+   if(error)throw error;
+   activeUser=null;
+   app.classList.remove('authenticated');app.style.display='none';
+   authScreen.style.display='flex';
+   showLogin();
+   setSyncStatus('Signed out');
+  }catch(error){
+   console.error(error);showMessage(error.message||'Could not sign out.',true);
+  }
+ }
+
+ if(!SUPABASE_URL||!SUPABASE_ANON_KEY||!window.supabase?.createClient){
+  showMessage('Backend is not configured yet. Add your Supabase URL and publishable/anon key to config.js, then redeploy.',true);
+  setSyncStatus('Backend configuration required',true);
+  return;
+ }
+ supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{
+  auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}
+ });
+
  document.getElementById('showRegister').addEventListener('click',showRegister);
  document.getElementById('showLogin').addEventListener('click',showLogin);
- loginForm.addEventListener('submit',function(e){
+
+ loginForm.addEventListener('submit',async function(e){
   e.preventDefault();
   const email=document.getElementById('loginEmail').value.trim();
   const password=document.getElementById('loginPassword').value;
-  if(!email||password.length<4)return alert('Enter a valid email and password (at least 4 characters).');
-  enterApp();
+  setBusy(loginForm,true,'Signing in…');
+  showMessage('Checking your account…');
+  try{
+   const {data,error}=await supabaseClient.auth.signInWithPassword({email,password});
+   if(error)throw error;
+   await startWorkspace(data.user);
+  }catch(error){
+   console.error('SpendLens sign-in error:',error);
+   showMessage(error.message||'Sign in failed. Check your email and password.',true);
+  }finally{setBusy(loginForm,false,'Sign In');}
  });
- registerForm.addEventListener('submit',function(e){
+
+ registerForm.addEventListener('submit',async function(e){
   e.preventDefault();
-  const pass=document.getElementById('registerPassword').value;
-  const confirm=document.getElementById('registerConfirm').value;
-  if(pass!==confirm)return alert('Passwords do not match.');
   const name=document.getElementById('registerName').value.trim();
-  if(!name)return alert('Enter your business or owner name.');
-  alert('Demo account created for this browser session. Secure account creation requires backend authentication.');
-  showLogin();
-  document.getElementById('loginEmail').value=document.getElementById('registerEmail').value;
-  document.getElementById('loginPassword').focus();
+  const email=document.getElementById('registerEmail').value.trim();
+  const password=document.getElementById('registerPassword').value;
+  const confirm=document.getElementById('registerConfirm').value;
+  if(password.length<8)return showMessage('Password must contain at least 8 characters.',true);
+  if(password!==confirm)return showMessage('Passwords do not match.',true);
+  setBusy(registerForm,true,'Creating account…');
+  showMessage('Creating your secure account…');
+  try{
+   const {data,error}=await supabaseClient.auth.signUp({
+    email,password,
+    options:{
+     data:{business_name:name},
+     emailRedirectTo:window.location.origin
+    }
+   });
+   if(error)throw error;
+   if(data.session&&data.user){
+    await startWorkspace(data.user);
+   }else{
+    showLogin();
+    document.getElementById('loginEmail').value=email;
+    showMessage('Account created. Check your email for the confirmation link, then sign in.');
+   }
+  }catch(error){
+   console.error('SpendLens registration error:',error);
+   showMessage(error.message||'Account creation failed.',true);
+  }finally{setBusy(registerForm,false,'Create Account');}
  });
+
  const profile=document.querySelector('.profile');
  if(profile){
   const logout=document.createElement('button');
   logout.type='button';logout.className='text-btn';logout.textContent='Sign out';
   logout.style.cssText='display:block;margin:10px 8px 0;text-align:left';
-  logout.addEventListener('click',function(){
-   sessionStorage.removeItem('spendlens_demo_session');
-   app.classList.remove('authenticated');app.style.display='none';
-   authScreen.style.display='flex';showLogin();
-  });
+  logout.addEventListener('click',signOut);
   profile.parentElement.appendChild(logout);
  }
- if(sessionStorage.getItem('spendlens_demo_session')==='active')enterApp();
+
+ supabaseClient.auth.getSession().then(async({data,error})=>{
+  if(error)throw error;
+  if(data.session?.user){
+   try{await startWorkspace(data.session.user);}
+   catch(loadError){
+    console.error('SpendLens workspace load error:',loadError);
+    activeUser=null;
+    showMessage('Could not load your cloud workspace. Confirm the database SQL has been installed and try again: '+(loadError.message||''),true);
+    setSyncStatus('Cloud data unavailable',true);
+   }
+  }else{
+   showLogin();
+   setSyncStatus('Sign in to sync your data');
+  }
+ }).catch(error=>{
+  console.error('SpendLens session initialization error:',error);
+  showMessage(error.message||'Could not check your login session.',true);
+  setSyncStatus('Authentication error',true);
+ });
+
+ supabaseClient.auth.onAuthStateChange((event)=>{
+  if(event==='SIGNED_OUT'){
+   activeUser=null;
+   app.classList.remove('authenticated');app.style.display='none';
+   authScreen.style.display='flex';showLogin();
+  }
+ });
 })();
 </script>
 </body>

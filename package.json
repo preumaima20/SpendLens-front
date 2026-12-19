@@ -1,0 +1,9 @@
+{
+  "name": "spendlens-fullstack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SpendLens frontend with Supabase authentication and PostgreSQL-backed workspaces, deployable on Vercel.",
+  "scripts": {
+    "build": "node build.js"
+  }
+}
